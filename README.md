@@ -1,29 +1,29 @@
 # Stride — Real-Time Human Activity Recognition
 
-Stride aims to recognize activities such as walking, climbing stairs and
-sitting from smartphone accelerometer and gyroscope readings. The project
-will measure how packet loss and limited compute affect recognition accuracy,
-prediction coverage and latency.
+Stride investigates how packet loss and limited compute affect activity
+recognition from smartphone motion sensors. The first milestone validates
+10,299 labeled windows from [UCI HAR](https://doi.org/10.24432/C54S4K)
+across 21 training and 9 test participants, with no participant overlap.
 
-## Planned architecture
+![Acceleration and angular velocity for six activities](docs/signals.png)
 
-- Python 3.15 will train a logistic regression baseline on UCI HAR sensor
-  windows and compare it with neural networks using participant-grouped validation.
-- C++20 will process sensor windows and run inference independently of the
-  UDP receiver. Tests will compare native predictions with Python results.
-- A Swift app will capture motion with Core Motion and either classify it
-  on the iPhone or stream samples to a remote receiver.
+Each row shows the middle 2.56-second window for one activity from training
+participant 1. In these examples, sitting and standing both show little rotation.
+When lying down, the dominant acceleration shifts from the X axis to Z.
+Figure derived from Reyes-Ortiz et al. (2013), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-## Development status
+## Reproduce on macOS
 
-Stride downloads and validates [UCI HAR](https://doi.org/10.24432/C54S4K)
-(Reyes-Ortiz et al., CC BY 4.0). Training, inference and streaming are planned.
-
-## Python setup on macOS
+The validator downloads the archive into `data/` and checks its SHA-256 digest.
 
 ```sh
 python3.15 -m venv .venv
 .venv/bin/python -m pip install --only-binary=:all: -r requirements.txt
 .venv/bin/python -m pip check
 .venv/bin/python tools/uci_har.py
+.venv/bin/python tools/plot_signals.py
 ```
+
+Next, a Python logistic regression baseline will use participant-grouped
+validation. Planned work includes C++20 inference, UDP replay under packet
+loss and live iPhone input through Swift and Core Motion.
