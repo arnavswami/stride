@@ -56,10 +56,10 @@ def plot_confusion(counts: np.ndarray) -> Figure:
     return fig
 
 
-def main() -> None:
-    with open_dataset() as dataset:
-        windows, y, subjects = load_split(dataset, "train")
-    predictions, folds = evaluate(extract_features(windows), y, subjects)
+def report_results(
+    y: np.ndarray, predictions: np.ndarray, subjects: np.ndarray, folds: list[np.ndarray]
+) -> np.ndarray:
+    """Print the same validation metrics for either classifier."""
     for number, valid in enumerate(folds, start=1):
         actual, predicted = y[valid], predictions[valid]
         accuracy = np.mean(actual == predicted)
@@ -76,6 +76,14 @@ def main() -> None:
     for i, j, errors in ranked_pairs(counts)[:3]:
         print(f"{ACTIVITIES[i]} / {ACTIVITIES[j]}: {errors} errors "
               f"({counts[i, j]} forward, {counts[j, i]} reverse)")
+    return counts
+
+
+def main() -> None:
+    with open_dataset() as dataset:
+        windows, y, subjects = load_split(dataset, "train")
+    predictions, folds = evaluate(extract_features(windows), y, subjects)
+    counts = report_results(y, predictions, subjects, folds)
     plot_confusion(counts).savefig(FIGURE, dpi=150)
     print("Confusion matrix saved to docs/confusion.png")
 

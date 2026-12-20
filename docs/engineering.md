@@ -98,3 +98,42 @@ Walking and going upstairs accounted for 368 errors (180 + 188). Sitting and
 standing accounted for 325 (159 + 166), including 39 in fold 1. Together these
 two pairs explain 66% of errors. Preserve the same folds for model comparisons
 because accuracy varied considerably across participant groups.
+
+## M2.4 · One hidden layer on CPU
+
+Run `.venv/bin/python -m tools.mlp` to test whether nonlinear combinations
+of the same 24 features improve recognition. The [PyTorch model](../tools/mlp.py)
+reuses the five participant splits and metrics above. It still has no access
+to sample order within each window.
+
+Each fold fits a new scaler on training rows and trains a fresh network.
+For standardized input $x$, the hidden layer computes $h=\max(0,W_1x+b_1)$
+elementwise. Its 32 activations feed six scores $s=W_2h+b_2$. The two layers
+learn $32(24+1)+6(32+1)=998$ weights and biases. Cross-entropy takes raw
+scores and zero-based targets. Inference uses softmax and maps the winning
+index back to UCI IDs 1–6.
+
+Initial settings are PyTorch 2.16.0, CPU float32, seed 42 reset per fold,
+30 epochs, shuffled batches of up to 64 and Adam at a learning rate of 0.001.
+The command reports mean training loss for the first and last epochs and
+validation predictions from the final epoch. It keeps models in memory only.
+
+The seed 42 run and repeat matched across all five folds. MLP validation
+accuracy in fold order was 81.27%, 77.89%, 94.71%, 90.07% and 84.09%.
+Both models returned a prediction for every complete window (100% coverage),
+so accuracy equals correct predictions per request.
+
+| Pooled validation | Logistic regression | MLP |
+| --- | ---: | ---: |
+| Correct out of 7,352 | 6,302 | 6,289 |
+| Accuracy | 85.72% | 85.54% |
+| Macro-F1 | 0.8516 | 0.8492 |
+| Walking / upstairs errors | 368 | 386 |
+| Sitting / standing errors | 325 | 355 |
+| Walking / downstairs errors | 223 | 161 |
+
+Comparing the same held-out windows, the MLP corrected 246 baseline errors
+and missed 259 windows the baseline classified correctly. Both missed 804.
+Retain logistic regression as the reference model. This single seed shows
+no pooled improvement from the larger model. Repeating the same seed checks
+reproducibility but does not measure sensitivity to initialization.

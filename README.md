@@ -6,15 +6,14 @@ sensor windows from 21 training and 9 test participants, with no overlap in part
 
 ![Acceleration and angular velocity for six activities](docs/signals.png)
 
-Each row shows the middle 2.56-second window for one activity from training
-participant 1. In these examples, sitting and standing both show little rotation.
-When lying down, the dominant acceleration shifts from the X axis to Z.
+Each row shows training participant 1's middle 2.56-second window for one activity.
+The dominant acceleration shifts from X while standing to Z while lying down.
 Figure derived from Reyes-Ortiz et al. (2013), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Reproduce on macOS
 
-The 24-feature CPU baseline achieved 85.72% pooled accuracy and 0.8516 macro-F1
-in five-fold validation grouped by participant. See the [engineering log](docs/engineering.md).
+Logistic regression reached 85.72% accuracy and 0.8516 macro-F1 across five participant
+folds. The [MLP experiment](docs/engineering.md) uses the same 24 features and folds.
 
 ```sh
 python3.15 -m venv .venv
@@ -25,5 +24,6 @@ python3.15 -m venv .venv
 .venv/bin/python -m tools.features
 .venv/bin/python -m tools.baseline
 .venv/bin/python -m tools.evaluate
+.venv/bin/python -m tools.mlp
 .venv/bin/python -m unittest discover -s tests
 ```
