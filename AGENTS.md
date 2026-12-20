@@ -6,6 +6,8 @@
 - Work one milestone at a time. Agree on acceptance criteria, make the smallest
   testable change, review results and suggest a commit message. Wait before
   starting the next milestone. Keep the README accurate.
+- Keep `docs/engineering.md` current with design decisions, reproducible
+  experiment settings and verified results. Omit transcripts and routine logs.
 - Establish a CPU baseline. Keep inference independent of transport so local
   and UDP inputs use the same logic. Use explicit ownership and bounded buffers.
 - Add tests for changed behavior and edge cases. Run relevant tests and report

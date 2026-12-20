@@ -1,9 +1,8 @@
 # Stride — Real-Time Human Activity Recognition
 
 Stride investigates how packet loss and limited compute affect activity
-recognition from smartphone motion sensors. The first milestone validates
-10,299 labeled windows from [UCI HAR](https://doi.org/10.24432/C54S4K)
-across 21 training and 9 test participants, with no participant overlap.
+recognition. [UCI HAR](https://doi.org/10.24432/C54S4K) provides 10,299 smartphone
+sensor windows from 21 training and 9 test participants, with no overlap in participants.
 
 ![Acceleration and angular velocity for six activities](docs/signals.png)
 
@@ -14,7 +13,8 @@ Figure derived from Reyes-Ortiz et al. (2013), [CC BY 4.0](https://creativecommo
 
 ## Reproduce on macOS
 
-The validator downloads the archive into `data/` and checks its SHA-256 digest.
+The CPU baseline scales 24 features and fits multiclass logistic regression.
+It reports one participant-separated validation split. See the [engineering log](docs/engineering.md).
 
 ```sh
 python3.15 -m venv .venv
@@ -22,8 +22,7 @@ python3.15 -m venv .venv
 .venv/bin/python -m pip check
 .venv/bin/python tools/uci_har.py
 .venv/bin/python tools/plot_signals.py
+.venv/bin/python -m tools.features
+.venv/bin/python -m tools.baseline
+.venv/bin/python -m unittest discover -s tests
 ```
-
-Next, a Python logistic regression baseline will use participant-grouped
-validation. Planned work includes C++20 inference, UDP replay under packet
-loss and live iPhone input through Swift and Core Motion.
