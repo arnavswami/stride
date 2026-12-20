@@ -4,9 +4,8 @@ from pathlib import Path
 import numpy as np
 from matplotlib.figure import Figure
 
-from uci_har import load_split, open_dataset
+from uci_har import ACTIVITIES, load_split, open_dataset
 
-ACTIVITIES = ("Walking", "Upstairs", "Downstairs", "Sitting", "Standing", "Lying down")
 OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "signals.png"
 
 

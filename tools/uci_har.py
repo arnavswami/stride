@@ -11,6 +11,9 @@ URL = "https://archive.ics.uci.edu/static/public/240/human+activity+recognition+
 SHA256 = "c00b803081a5c797cd5e4b83700a9810b38d53d9d84e01917e090e1fdbc81031"
 CACHE = Path(__file__).resolve().parents[1] / "data" / "uci-har.zip"
 ROWS = {"train": 7352, "test": 2947}
+SAMPLES_PER_WINDOW = 128
+# UCI activity IDs start at 1.
+ACTIVITIES = ("Walking", "Upstairs", "Downstairs", "Sitting", "Standing", "Lying down")
 # Total acceleration preserves gravity, a useful reference for posture.
 CHANNELS = ("total_acc_x", "total_acc_y", "total_acc_z",
             "body_gyro_x", "body_gyro_y", "body_gyro_z")
@@ -49,9 +52,9 @@ def load_split(dataset: ZipFile, split: str) -> tuple[np.ndarray, np.ndarray, np
     subjects = read("subject", 1, int)[:, 0]
     if set(labels) != set(range(1, 7)):
         raise ValueError(f"{split}: expected activity IDs 1 through 6")
-    signals = np.empty((rows, 128, len(CHANNELS)), dtype=np.float32)
+    signals = np.empty((rows, SAMPLES_PER_WINDOW, len(CHANNELS)), dtype=np.float32)
     for index, channel in enumerate(CHANNELS):
-        signals[:, :, index] = read(f"Inertial Signals/{channel}", 128, np.float32)
+        signals[:, :, index] = read(f"Inertial Signals/{channel}", SAMPLES_PER_WINDOW, np.float32)
     return signals, labels, subjects
 
 
