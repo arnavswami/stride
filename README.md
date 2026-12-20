@@ -13,8 +13,8 @@ Figure derived from Reyes-Ortiz et al. (2013), [CC BY 4.0](https://creativecommo
 
 ## Reproduce on macOS
 
-The CPU baseline scales 24 features and fits multiclass logistic regression.
-It reports one participant-separated validation split. See the [engineering log](docs/engineering.md).
+The 24-feature CPU baseline achieved 85.72% pooled accuracy and 0.8516 macro-F1
+in five-fold validation grouped by participant. See the [engineering log](docs/engineering.md).
 
 ```sh
 python3.15 -m venv .venv
@@ -24,5 +24,6 @@ python3.15 -m venv .venv
 .venv/bin/python tools/plot_signals.py
 .venv/bin/python -m tools.features
 .venv/bin/python -m tools.baseline
+.venv/bin/python -m tools.evaluate
 .venv/bin/python -m unittest discover -s tests
 ```

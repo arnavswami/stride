@@ -70,3 +70,31 @@ predictions and correct predictions per request were both 80.70%. Always
 predicting the most frequent fitting class (lying down) would score 279 of
 1,420 (19.65%). These figures describe one validation split on complete
 windows. The official test set remains reserved for final evaluation.
+
+## M2.3 · Participant-grouped validation
+
+Run `.venv/bin/python -m tools.evaluate` to reproduce the per-class report
+and matrix. [Evaluation](../tools/evaluate.py) repeats the M2.2 pipeline
+with a fresh scaler and classifier per fold. Every training window receives
+one prediction from a model fitted on other participants.
+
+| Fold | Held-out participant IDs | Windows | Accuracy | Macro-F1 | Most confused pair (errors both ways) |
+| --- | --- | ---: | ---: | ---: | --- |
+| 1 | 14, 15, 19, 25 | 1,420 | 80.70% | 0.7878 | Walking / downstairs (104) |
+| 2 | 6, 16, 21, 22 | 1,420 | 77.04% | 0.7523 | Sitting / standing (118) |
+| 3 | 3, 11, 17, 26 | 1,417 | 94.78% | 0.9446 | Walking / upstairs (32) |
+| 4 | 1, 7, 23, 30 | 1,410 | 91.21% | 0.9115 | Walking / upstairs (50) |
+| 5 | 5, 8, 27, 28, 29 | 1,685 | 85.04% | 0.8476 | Sitting / standing (122) |
+
+Pooling all 7,352 predictions gives **6,302 correct** and **1,050 errors**.
+Coverage was 100% on complete windows, so both accuracy and correct predictions
+per request were 85.72%. Macro-F1 was 0.8516, averaging the six class F1
+scores equally after pooling. The change from 80.70% reflects broader validation
+with the same model settings. The official test set remains untouched by evaluation.
+
+![Pooled validation confusion matrix](confusion.png)
+
+Walking and going upstairs accounted for 368 errors (180 + 188). Sitting and
+standing accounted for 325 (159 + 166), including 39 in fold 1. Together these
+two pairs explain 66% of errors. Preserve the same folds for model comparisons
+because accuracy varied considerably across participant groups.

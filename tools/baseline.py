@@ -1,5 +1,7 @@
 """Fit and inspect one participant-separated split of the UCI HAR training data."""
 
+from collections.abc import Iterator
+
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupKFold
@@ -18,12 +20,17 @@ def build_model() -> Pipeline:
     ])
 
 
+def participant_folds(
+    X: np.ndarray, y: np.ndarray, subjects: np.ndarray
+) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+    return GroupKFold(n_splits=5).split(X, y, groups=subjects)
+
+
 def fit_first_fold(
     X: np.ndarray, y: np.ndarray, subjects: np.ndarray
 ) -> tuple[Pipeline, np.ndarray, np.ndarray]:
     """Return the model and row indices for the first of five grouped splits."""
-    splitter = GroupKFold(n_splits=5)
-    train, valid = next(splitter.split(X, y, groups=subjects))
+    train, valid = next(participant_folds(X, y, subjects))
     model = build_model()
     model.fit(X[train], y[train])
     return model, train, valid
