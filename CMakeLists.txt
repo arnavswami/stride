@@ -6,6 +6,13 @@ add_library(stride_features native/features.cpp native/model.cpp)
 target_compile_features(stride_features PUBLIC cxx_std_20)
 target_include_directories(stride_features PUBLIC native)
 
+add_library(stride_packets native/packet.cpp native/reassembly.cpp)
+target_compile_features(stride_packets PUBLIC cxx_std_20)
+target_include_directories(stride_packets PUBLIC native)
+
+add_executable(udp_demo native/udp_demo.cpp)
+target_link_libraries(udp_demo PRIVATE stride_packets)
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(features_test tests/features_test.cpp)
@@ -18,4 +25,19 @@ if(BUILD_TESTING)
 
     add_executable(feature_probe tests/feature_probe.cpp)
     target_link_libraries(feature_probe PRIVATE stride_features)
+
+    add_executable(packet_test tests/packet_test.cpp)
+    target_link_libraries(packet_test PRIVATE stride_packets)
+    add_test(NAME packets COMMAND packet_test)
+
+    add_executable(reassembly_test tests/reassembly_test.cpp)
+    target_link_libraries(reassembly_test PRIVATE stride_packets)
+    add_test(NAME reassembly COMMAND reassembly_test)
+
+    find_package(Python3 3.15 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME udp_loopback COMMAND Python3::Interpreter -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/udp_loopback.py" $<TARGET_FILE:udp_demo>)
+        set_tests_properties(udp_loopback PROPERTIES TIMEOUT 25)
+    endif()
 endif()

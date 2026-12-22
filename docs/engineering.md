@@ -247,3 +247,201 @@ UndefinedBehaviorSanitizer both produced these results.
 Both implementations made the same 1,050 errors. This establishes a reference
 for replay experiments. Inference latency, packet loss and live phone behavior
 remain unmeasured. The official test split remains reserved for final evaluation.
+
+## M4.1 · UDP on localhost
+
+[udp_demo](../native/udp_demo.cpp) uses two processes and IPv4 UDP sockets
+bound to `127.0.0.1`. Port zero asks the OS for an available local port.
+The sender targets the receiver's assigned port. Each socket has one C++
+owner that closes it on scope exit. No network settings or external services
+are needed. Other local processes can send to the port while it is open.
+
+The synthetic payload is 768 bytes, the size of 32 samples × 6 channels ×
+4 bytes. Byte `i` equals `i % 251`. The receiver accepts one datagram and
+checks its exact size and contents. One extra byte of buffer space detects
+oversized input even if the OS truncates it. This check detects mismatches
+but provides no authentication. Sensor encoding and inference remain separate.
+
+After the M3.1 configuration, run from the repository root in terminal A.
+
+```sh
+cmake -S . -B build/release -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
+cmake --build build/release
+ctest --test-dir build/release --output-on-failure
+build/release/udp_demo receive
+```
+
+In terminal B, run `build/release/udp_demo send PORT` from the same directory,
+replacing `PORT` with the number after `127.0.0.1:` in terminal A. The receiver
+exits after one datagram or a 60-second wait. To observe a timeout, run
+`build/release/udp_demo receive 1000` without sending. The optional timeout
+is in milliseconds and applies only to this one receive call.
+
+On the M3.1 Mac, the [loopback tests](../tests/udp_loopback.py) passed in
+Release and Debug with both sanitizers. They exercise two C++ processes,
+verify the sender independently with Python, and cover invalid arguments,
+empty, short, oversized or altered datagrams and a missing sender. This
+checks local delivery only. Packet loss and reordering remain unmeasured.
+
+## M4.2 · Sensor packets
+
+Use [UCI HAR](https://doi.org/10.24432/C54S4K) for controlled replay. Keeping
+the recordings fixed lets us change delivery conditions independently. For a
+later placement study, [RealWorld](https://www.uni-mannheim.de/dws/research/projects/activity-recognition/dataset/dataset-realworld/)
+lists both sensors for all six activities across 15 participants. Check the
+waist recordings for [source timing gaps](https://www.mdpi.com/2227-7080/14/12/801)
+before introducing network loss.
+
+### Stride packet format, version 1
+
+The [encoder](../native/packet.cpp) borrows one complete window. Each of
+four UDP datagrams carries 32 consecutive samples, preserving all six channels
+at each instant. Packet index `i` starts at row `32 * i`. Splitting 3,072 bytes
+of readings keeps each message small at the cost of four headers and four
+opportunities for loss. Actual path limits vary ([RFC 8085 §3.2](https://www.rfc-editor.org/rfc/rfc8085#section-3.2)).
+
+| Byte offset | Size | Meaning |
+| --- | ---: | --- |
+| 0–1 | 2 | ASCII `ST` identifies Stride |
+| 2 | 1 | Version 1 |
+| 3 | 1 | Packet index 0–3 |
+| 4–7 | 4 | Unsigned 32-bit window ID, most significant byte first |
+| 8–775 | 768 | 32 rows of acceleration XYZ in g including gravity, then gyroscope XYZ in rad/s per row |
+
+Each reading is IEEE 754 binary32, most significant byte first. Encode fields
+explicitly to avoid compiler padding and host byte order. The application
+passes 776 bytes per send, 3,104 bytes per window, excluding UDP and IP
+headers. No labels, participant IDs or model parameters travel with the data.
+
+The [sender](../native/udp_demo.cpp) reads one native float32 window from
+standard input and checks it before the first send. The decoder rejects
+incorrect size, marker, version, index and nonfinite values. The `inspect`
+command reports four individually decoded packets in arrival order with a
+timeout per receive. It cannot establish that they form one complete window.
+UDP can [reorder or duplicate messages](https://www.rfc-editor.org/rfc/rfc8085#section-3.3).
+This unauthenticated experiment is limited to IPv4 loopback.
+
+At 50 Hz each packet represents 640 ms of motion. This demo sends four
+packets back to back from a recorded window. A 250 ms deadline from the
+first packet would expire before a live sender could collect the second
+block. Evaluate timing separately for live acquisition.
+
+### Verification
+
+After the M3.1 configuration, run from the repository root.
+
+```sh
+cmake --build build/release
+ctest --test-dir build/release --output-on-failure
+.venv/bin/python -m tools.check_packets build/release/udp_demo --window 0
+```
+
+The [Python receiver](../tools/check_packets.py) binds an OS-assigned
+localhost port. It checks each header and compares each payload against
+the corresponding NumPy slice in big-endian order. IDs 0 and 7,351, the
+first and last training windows, both matched over UDP on the M3.1 Mac.
+[Packet tests](../tests/packet_test.cpp) and [loopback tests](../tests/udp_loopback.py)
+passed in Release and Debug with AddressSanitizer and UndefinedBehaviorSanitizer.
+Cases include signed zero, reversed delivery, malformed input and an invalid
+final reading that must prevent all sends.
+
+A separate offline check used the Release library with each training row
+index as the window ID. For each of 7,352 windows, decode all four packets
+and compare every float's bits with the original. Independently compare each
+encoded packet with Python `struct.pack("!2sBBI", b"ST", 1, i, window_id)`
+followed by `window[32*i:32*(i+1)].astype(">f4").tobytes()`. All 29,408
+packets and 5,646,336 readings matched. No network or classifier ran in this
+check. M4.3 adds reassembly and a replay deadline.
+
+### External sensor compatibility pilot
+
+Keep UCI HAR fixed for network tests. To check data portability, reuse the
+M2.2 fold-1 scaler and classifier without fitting, axis rotation or tuning.
+The reference is 1,146/1,420 correct (80.70%) on the four held-out training
+participants. The official test split remains reserved.
+
+Each external pilot uses two people, 128 samples at 50 Hz and a 64-sample
+step within each trial. Preserve native axes and convert units to g and rad/s.
+Results are exploratory and window-weighted. Reserve other people for future
+evaluation. Coverage here measures source eligibility before network replay.
+
+| Source | Returned / candidates | Correct / returned | Correct / candidates |
+| --- | ---: | ---: | ---: |
+| [RealWorld](https://www.uni-mannheim.de/dws/research/projects/activity-recognition/dataset/dataset-realworld/) waist, 1 and 2 | 3,034/5,613 | 70.24% | 37.97% |
+| [AICOS-HAR](https://doi.org/10.5281/zenodo.19452049) right pocket S68, jacket S87 | 703/703 | 17.35% | 17.35% |
+| [MotionSense](https://github.com/mmalekzadeh/motion-sense) front pocket, 1 and 2 | 1,709/1,709 | 14.75% | 14.75% |
+| [USC-HAD](https://sipi.usc.edu/had/) hip IMU, 1 and 2 | 1,686/1,686 | 63.05% | 63.05% |
+
+Align RealWorld by timestamps over the shared interval. Reject a window if
+any sample requires interpolation across more than 100 ms. For AICOS, align
+both streams at 200 Hz with the same gap limit. For MotionSense, sum gravity
+and user acceleration and exclude jogging. Lying is absent but remains a
+possible prediction. For USC-HAD v1, use all trials of activities 1, 4, 5,
+8, 9 and 10, treating sleeping as a proxy for lying. Downsample AICOS and
+100 Hz USC-HAD with SciPy `resample_poly` and line padding.
+
+On the M3.1 build, NumPy and C++ agreed on all 7,132 predictions. All 28,528
+packets passed an offline byte comparison. Separately, matching RealWorld
+waist and thigh streams on a shared grid retained 1,493 of 5,612 intervals.
+On those same intervals the model scored 73.41% at the waist and 32.42% at
+the thigh. Evaluate placement separately before combining training sources.
+
+The RealWorld waist result depends on the interpolation limit. At 60 ms
+the classifier got 704/774 correct (90.96%), but retained 13.79% of 5,613
+candidates, with 681 sitting or lying windows. At 200 ms it got 3,075/4,791
+correct (64.18%) and retained 85.36%. Correct predictions per candidate
+were 12.54% and 54.78% respectively. These gaps were present in the
+recordings before packetization.
+
+## M4.3 · Window reassembly
+
+The [receiver](../native/udp_demo.cpp) expects one window ID per replay.
+One [assembly](../native/reassembly.hpp) owns 128 × 6 float32 readings
+(3,072 bytes) and four presence flags. Incoming IDs cannot allocate new
+buffers. The first valid, matching packet selects a loopback source port
+for the request. This limits accidental mixing and provides no authentication.
+
+The [assembly logic](../native/reassembly.cpp) uses a fixed deadline from a
+monotonic clock. The 250 ms replay budget starts immediately before announcing
+the port, so zero arrivals also expire. Packets must reach the assembly
+before the deadline. Processing time and local scheduling count toward it.
+This budget only applies to replay of already collected samples.
+
+| Event while pending | Action |
+| --- | --- |
+| Invalid packet, different ID or different selected peer | Ignore and keep the same deadline |
+| First copy of index `i` | Copy 32 rows starting at `32 * i` and mark that index |
+| Identical repeat | Count it once per repeat and leave the rows unchanged |
+| Different bytes for a received index | Reject the request as conflicting |
+| All four indices present | Make the complete window available to the caller |
+| Deadline reached with any index absent | Report missing indices and discard the partial window |
+
+Completion, expiry and conflict are final. No partial readings reach inference.
+The demo reports the outcome without running a classifier. The Python check
+captures the four verified datagrams and forwards them to the C++ receiver
+in the specified order. From the project root after the M3.1 build setup, run
+
+```sh
+cmake --build build/release
+ctest --test-dir build/release --output-on-failure
+.venv/bin/python -m tools.check_packets build/release/udp_demo --window 42 --order 2 0 2 3 1
+.venv/bin/python -m tools.check_packets build/release/udp_demo --window 42 --order 2 0 2 3
+```
+
+Window 42 completed with one duplicate in the first run. The second run
+expired missing packet 1. An empty `--order` expired missing all four.
+The checker treats an expected expiry as a passing test.
+
+On the M3.1 Mac, Release and Debug with AddressSanitizer and
+UndefinedBehaviorSanitizer passed all five CTest targets. The
+[native tests](../tests/reassembly_test.cpp) use explicit times to check
+all 15 incomplete subsets, conflicts, late packets and the deadline boundary.
+[Loopback tests](../tests/udp_loopback.py) also exercise two sender ports.
+
+For an offline check, pipe consecutive native float32 windows to
+`build/release/reassembly_test --stdin`. Each window is encoded once and
+decoded in all 24 orders, submitting each packet twice. The fourth unique
+index closes the request, so its repeat is ignored. All 7,352 UCI training
+windows and the 7,132 eligible external pilot windows matched byte for byte
+in all 347,616 cases. This measures reconstruction correctness. It does
+not estimate network reliability or classification accuracy.

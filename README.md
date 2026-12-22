@@ -1,8 +1,7 @@
 # Stride — Real-Time Human Activity Recognition
 
-Stride investigates how packet loss and limited compute affect activity
-recognition. [UCI HAR](https://doi.org/10.24432/C54S4K) provides 10,299 smartphone
-sensor windows from 21 training and 9 test participants, with no overlap in participants.
+Stride studies activity recognition under packet loss and limited compute.
+[UCI HAR](https://doi.org/10.24432/C54S4K) provides 10,299 windows from 21 training and 9 separate test participants.
 
 ![Acceleration and angular velocity for six activities](docs/signals.png)
 
@@ -13,7 +12,8 @@ Figure derived from Reyes-Ortiz et al. (2013), [CC BY 4.0](https://creativecommo
 ## Reproduce on macOS
 
 Logistic regression reached 85.72% accuracy and 0.8516 macro-F1 in five participant folds.
-[C++20 inference](docs/engineering.md#m33--native-inference) matched scikit-learn on all 7,352 held-out labels.
+[C++20 inference](docs/engineering.md#m33--native-inference) matched all 7,352 scikit-learn predictions.
+The [UDP demo](docs/engineering.md#m43--window-reassembly) reassembles one training window on localhost and discards incomplete requests.
 
 ```sh
 python3.15 -m venv .venv
