@@ -32,6 +32,9 @@ if(BUILD_TESTING)
     add_executable(feature_probe tests/feature_probe.cpp)
     target_link_libraries(feature_probe PRIVATE stride_features)
 
+    add_executable(replay_probe tests/replay_probe.cpp)
+    target_link_libraries(replay_probe PRIVATE stride_features stride_simulation)
+
     add_executable(packet_test tests/packet_test.cpp)
     target_link_libraries(packet_test PRIVATE stride_packets)
     add_test(NAME packets COMMAND packet_test)

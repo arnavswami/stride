@@ -503,3 +503,60 @@ The [simulation tests](../tests/simulation_test.cpp) cover expiry, ties,
 reordering, repeatability and agreement with theory. These results describe
 independent simulated losses. Bursty losses, real network latency and
 classification performance require separate measurements.
+
+## M5.1 · Inference under packet loss
+
+How often does a requested observation produce the correct activity?
+The [evaluation](../tools/evaluate_replay.py) fits one scaler and logistic
+regression per M2.3 participant fold, then exports that model once. The
+[C++ replay probe](../tests/replay_probe.cpp) receives only the held-out
+sensor windows, model and network settings. It packetizes each window and
+calls the M3.3 classifier only on the reassembler's complete output.
+An expired request returns ID 0. Actual activity IDs run from 1 through 6.
+Python checks every request ID and compares every returned prediction with
+scikit-learn on the corresponding original window.
+
+Use the M3.1 Release build and the pinned UCI HAR training split. The
+two simulator commands repeat the M4.4 synthetic delay experiment with a
+configurable deadline. The last command uses recorded measurements.
+
+```sh
+cmake --build build/release
+build/release/simulate_loss --loss 0.10 --max-delay-ms 299 --deadline-ms 300
+build/release/simulate_loss --loss 0.10 --max-delay-ms 299 --deadline-ms 500
+.venv/bin/python -m tools.evaluate_replay build/release/replay_probe
+```
+
+With delays of 0–299 ms, both 300 and 500 ms admit every surviving packet.
+Both reconstructed 32,732 of 50,000 synthetic requests (65.464%). Increasing
+the deadline can extend the wait for a missing packet. The simulation
+uses virtual time and leaves actual device latency unmeasured.
+
+For recorded replay, each scenario uses 7,352 held-out windows across five
+network trials (36,760 requests). The official test split stays reserved.
+Seed 42 and stream index `5 * trial + fold` (both zero-based) pair the
+same drops across timing scenarios. Each fold has its own stream. The
+range below describes variation across network trials on the same people.
+
+| Loss | Max delay / deadline (ms) | Returned | Correct | Accuracy | Coverage | Correct/request | Trial range for correct/request |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0% | 0 / 250 | 36,760 | 31,510 | 85.72% | 100% | 85.72% | 85.72–85.72% |
+| 10% | 0 / 250 | 24,178 | 20,748 | 85.81% | 65.77% | 56.44% | 55.62–57.56% |
+| 10% | 249 / 250 | 24,178 | 20,748 | 85.81% | 65.77% | 56.44% | 55.62–57.56% |
+| 10% | 299 / 250 | 11,774 | 10,099 | 85.77% | 32.03% | 27.47% | 27.19–28.10% |
+| 10% | 299 / 300 | 24,178 | 20,748 | 85.81% | 65.77% | 56.44% | 55.62–57.56% |
+| 100% | 0 / 250 | 0 | 0 | undefined | 0% | 0% | 0–0% |
+
+Accuracy divides correct predictions by returned predictions. Coverage
+divides returned predictions by requests. Their product gives correct
+predictions per request whenever at least one prediction is returned.
+With total loss, the direct count still gives zero correct per request.
+
+All returned C++ labels matched Python. The three 10% scenarios with no
+late packets returned exactly the same rows. Accuracy varies slightly with
+the subset of windows that survive. The network simulation assumes
+independent losses and does not attempt recovery.
+
+Release and Debug with AddressSanitizer and UndefinedBehaviorSanitizer
+produced the same counts and trial ranges on the M3.1 Mac. All eight
+CTest checks passed in both builds, and all 21 Python tests passed.
