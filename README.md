@@ -12,8 +12,8 @@ Figure derived from Reyes-Ortiz et al. (2013), [CC BY 4.0](https://creativecommo
 
 ## Reproduce on macOS
 
-Logistic regression reached 85.72% accuracy and 0.8516 macro-F1 across five participant
-folds. The [MLP experiment](docs/engineering.md) uses the same 24 features and folds.
+Logistic regression reached 85.72% accuracy and 0.8516 macro-F1 in five participant folds.
+[C++20 inference](docs/engineering.md#m33--native-inference) matched scikit-learn on all 7,352 held-out labels.
 
 ```sh
 python3.15 -m venv .venv

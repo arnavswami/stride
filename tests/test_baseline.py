@@ -1,8 +1,11 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
 from tools.baseline import fit_first_fold
+from tools.export_model import export_model
 from tools.features import FEATURE_NAMES
 
 
@@ -46,3 +49,35 @@ class BaselineTests(unittest.TestCase):
     def test_too_few_participants(self):
         with self.assertRaises(ValueError):
             fit_first_fold(self.X, self.y, self.subjects % 4)
+
+    def test_export_preserves_scaler_and_classifier(self):
+        model, _, _ = fit_first_fold(self.X, self.y, self.subjects)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "fold.txt"
+            export_model(model, path)
+            header, *rows = path.read_text(encoding="ascii").splitlines()
+        self.assertEqual(header, "stride-logreg-v1")
+        n = len(FEATURE_NAMES)
+        names, means, scales = zip(*(row.split() for row in rows[:n]), strict=True)
+        self.assertEqual(names, FEATURE_NAMES)
+        self.assertEqual(float(scales[0]), 1.0)
+        scaler = model.named_steps["scale"]
+        np.testing.assert_array_equal(np.array(means, dtype=float), scaler.mean_)
+        np.testing.assert_array_equal(np.array(scales, dtype=float), scaler.scale_)
+        parameters = np.loadtxt(rows[n:])
+        classifier = model.named_steps["classifier"]
+        np.testing.assert_array_equal(parameters[:, 0], classifier.classes_)
+        np.testing.assert_array_equal(parameters[:, 1], classifier.intercept_)
+        np.testing.assert_array_equal(parameters[:, 2:], classifier.coef_)
+
+    def test_invalid_parameters_rejected_before_writing(self):
+        for field, value in (("scale_", 0), ("mean_", np.nan), ("coef_", np.inf),
+                             ("intercept_", np.nan), ("classes_", 7)):
+            with self.subTest(field=field), TemporaryDirectory() as directory:
+                model, _, _ = fit_first_fold(self.X, self.y, self.subjects)
+                step = "scale" if field in ("scale_", "mean_") else "classifier"
+                getattr(model.named_steps[step], field).flat[0] = value
+                path = Path(directory) / "fold.txt"
+                with self.assertRaises(ValueError):
+                    export_model(model, path)
+                self.assertFalse(path.exists())

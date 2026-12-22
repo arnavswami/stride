@@ -14,9 +14,10 @@ score predictions. Neither belongs in the feature vector.
 | [Standardization](../tools/baseline.py) | Statistics and fitted scale parameters | 24 unitless values |
 | [Classification](../tools/baseline.py) | Standardized values and fitted weights | Six probabilities in `classes_` order |
 
-Future C++ inference should accept the same window from either local acquisition
-or UDP reassembly. Compare both implementations on identical windows before
-measuring network effects. The current Python baseline runs in memory on CPU.
+Python fits and exports the model. [C++20 inference](../native/model.cpp)
+accepts a complete window and a loaded model, then returns six scores, six
+probabilities and a UCI activity ID. This function has no Python, file or
+network dependency. The current evaluation uses recorded windows.
 
 ## M1 · Data and split
 
@@ -137,3 +138,112 @@ and missed 259 windows the baseline classified correctly. Both missed 804.
 Retain logistic regression as the reference model. This single seed shows
 no pooled improvement from the larger model. Repeating the same seed checks
 reproducibility but does not measure sensitivity to initialization.
+
+## M3.1 · Native window statistics
+
+[C++20](../native/features.cpp) borrows a fixed-size [window](../native/features.hpp)
+of 128 × 6 floats and returns 24 doubles in the same order as NumPy. The caller
+must fill every sample. The array fixes the dimensions but cannot distinguish
+a missing reading from a real zero. Reject nonfinite readings before inference.
+Use a second pass over each channel to square deviations from its mean.
+This avoids subtracting two nearly equal numbers for quiet signals.
+
+Run from the repository root after the Python setup. On the reference Mac,
+Apple Clang 21 found an incomplete set of standard headers by default. The
+following flags select the installed SDK headers for this build only.
+
+```sh
+sdk="$(xcrun --sdk macosx --show-sdk-path)"
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CXX_FLAGS="-nostdinc++ -isystem $sdk/usr/include/c++/v1"
+cmake --build build/release
+ctest --test-dir build/release --output-on-failure
+.venv/bin/python -m tools.check_native build/release/feature_probe
+```
+
+The [native test](../tests/features_test.cpp) checks all 24 positions on a
+hand-computed example and rejects NaN and both infinities. The [comparison](../tools/check_native.py)
+pipes identical float32 training inputs to a local test executable and checks
+each result against NumPy with absolute tolerance `1e-12` and zero relative tolerance.
+On Apple M2 with CMake 4.2.3 and Apple Clang 21.0.0, all 7,352 × 24 values
+passed. Maximum absolute error was zero in Release and `2.22e-16` in Debug
+with AddressSanitizer and UndefinedBehaviorSanitizer. The comparison uses
+no labels, model fitting, random sampling or official test windows.
+
+## M3.2 · Native standardization
+
+The [exporter](../tools/export_model.py) fits the M2.2 pipeline on fold 1's
+5,932 fitting windows. It writes `artifacts/fold1.txt` locally. This is a
+validation model. Keep the generated file out of Git.
+
+The first line identifies `stride-logreg-v1`. Each of the next 24 rows holds
+a feature name, fitted mean and `scale_` in `FEATURE_NAMES` order. Six rows
+follow in UCI activity ID order, each with an ID, intercept and 24 weights.
+Text with 17 significant digits keeps the 198 parameters inspectable and
+preserves float64 precision. The [C++ loader](../native/model.cpp) checks the
+version, row order, dimensions, finite values and positive divisors once per
+file. Only the scaler is used for this stage.
+
+For each feature, compute $z_j=(x_j-\mu_j)/s_j$ with the exported divisor.
+For a constant training feature, scikit-learn sets $s_j=1$. A zero divisor
+indicates an invalid export. Never estimate scaling statistics on a new window.
+
+After configuring CMake as in M3.1, run from the repository root.
+
+```sh
+cmake --build build/release
+ctest --test-dir build/release --output-on-failure
+.venv/bin/python -m tools.export_model --probe build/release/feature_probe
+```
+
+The probe reads the saved model and processes raw windows from participants
+14, 15, 19 and 25. All 1,420 × 24 standardized values matched the Python
+pipeline within absolute tolerance `1e-12` with zero relative tolerance.
+On the M3.1 Mac with scikit-learn 1.10.0, maximum absolute error was zero
+in Release and `1.33e-15` in Debug with both sanitizers. This verifies
+extraction and scaling. The official test split stays reserved.
+
+## M3.3 · Native inference
+
+[Prediction](../native/model.hpp) starts with a 128 × 6 float window. For each
+of six classes, accumulate the intercept and 24 weighted standardized features
+in double precision. A row of weights is contiguous and the dimensions are
+fixed, so a pair of loops suffices without a matrix library.
+
+Select the first maximum score, matching scikit-learn. Add one to its index
+to obtain the UCI ID. Selecting before softmax preserves distinctions that
+rounding probabilities could erase. With $m=\max_k s_k$, compute
+$p_k=\exp(s_k-m)/\sum_r\exp(s_r-m)$. The common factor cancels. At least one
+exponential equals one and none exceeds one. [Native tests](../tests/model_test.cpp)
+cover a hand-calculated result, extreme scores, ties, near ties and overflow.
+
+After configuring CMake as in M3.1, run from the project root.
+
+```sh
+cmake --build build/release
+ctest --test-dir build/release --output-on-failure
+.venv/bin/python -m tools.check_inference build/release/feature_probe
+```
+
+The [comparison](../tools/check_inference.py) repeats the five M2.3 folds with
+a fresh scaler and classifier per fold. It exports each fit to a temporary
+file and sends raw held-out windows to the C++ process. Each window is scored
+once. Python checks scores and probabilities with absolute tolerance `1e-12`
+and zero relative tolerance, and requires identical predicted IDs.
+
+On the M3.1 Mac, Release and Debug with AddressSanitizer and
+UndefinedBehaviorSanitizer both produced these results.
+
+| Check | Result |
+| --- | ---: |
+| Maximum absolute score difference | 1.42 × 10⁻¹⁴ |
+| Maximum absolute probability difference | 2.05 × 10⁻¹⁵ |
+| Activity IDs matching scikit-learn | 7,352 / 7,352 |
+| Accuracy on returned predictions | 6,302 / 7,352 (85.72%) |
+| Pooled macro-F1 | 0.8516 |
+| Coverage on complete windows | 100% |
+| Correct predictions per request | 85.72% |
+
+Both implementations made the same 1,050 errors. This establishes a reference
+for replay experiments. Inference latency, packet loss and live phone behavior
+remain unmeasured. The official test split remains reserved for final evaluation.
