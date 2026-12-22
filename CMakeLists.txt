@@ -19,6 +19,9 @@ target_link_libraries(stride_simulation PUBLIC stride_packets)
 add_executable(simulate_loss native/simulate_loss.cpp)
 target_link_libraries(simulate_loss PRIVATE stride_simulation)
 
+add_executable(stride_benchmark native/benchmark.cpp)
+target_link_libraries(stride_benchmark PRIVATE stride_features stride_simulation)
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(features_test tests/features_test.cpp)

@@ -560,3 +560,95 @@ independent losses and does not attempt recovery.
 Release and Debug with AddressSanitizer and UndefinedBehaviorSanitizer
 produced the same counts and trial ranges on the M3.1 Mac. All eight
 CTest checks passed in both builds, and all 21 Python tests passed.
+
+## M5.2 · CPU benchmarks
+
+How long does one prediction take once a window is available?
+The [driver](../tools/benchmark.py) fits the M2.2 logistic regression once
+and exports a 4,406-byte text model. It uses the same 1,420 held-out UCI HAR
+training windows from participants 14, 15, 19 and 25 in dataset order for
+every pass. The test split stays reserved.
+
+After the [M3.1 Release setup](#m31--native-window-statistics), run from the
+project root. On macOS, prefix the last command with `/usr/bin/time -l` for
+whole-command resource statistics.
+
+```sh
+cmake --build build/release --parallel 4
+ctest --test-dir build/release --output-on-failure
+.venv/bin/python -B -m tools.benchmark build/release/stride_benchmark
+```
+
+1. Start with one in-memory 128 × 6 float32 window. Both paths compute
+   features, scaling, six scores, softmax probabilities and an activity ID.
+   [Native replay](../native/benchmark.cpp) also encodes four packets, orders
+   them by simulated arrival (2, 0, 3, 1), decodes and assembles them, and
+   checks all reconstructed samples. All packets arrive before the deadline.
+2. Rotate the three paths across six trials. Each trial begins with a full
+   warmup pass per path. Measure individual calls with Python's
+   `perf_counter_ns` or C++ `steady_clock`. Pool 8,520 call times per path
+   for the percentiles. The p50 range spans the six trial medians.
+3. Time a separate serial pass per path with one clock pair. Divide 1,420
+   by the pass duration in seconds for throughput. Keep training, process
+   startup, file I/O, verification against Python and printing outside the
+   timers. The replay clock measures computation only. It excludes sockets,
+   sensor acquisition and waiting for the simulated arrivals.
+4. Require every predicted label to match scikit-learn and every probability
+   to agree within `1e-12` absolute tolerance. All three paths returned
+   1,420 predictions with 1,146 correct (80.70% accuracy, 100% coverage,
+   80.70% correct per request). The five-fold accuracy is a separate result.
+
+Measured on Apple M2, 16 GiB, arm64 macOS 26.5.1, Apple Clang 21.0.0,
+CMake 4.2.3, Release `-O3 -DNDEBUG -std=c++20` with M3.1 SDK headers.
+Python 3.15.3, NumPy 2.5.5, SciPy 1.18.1 and scikit-learn 1.10.0 used
+their default thread settings. One caller issued one window at a time.
+
+| Path | p50 µs | p95 µs | p99 µs | p50 range µs | Median windows/s (range) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python | 238.62 | 245.50 | 265.48 | 237.46–240.88 | 4,152 (4,099–4,192) |
+| C++ | 2.54 | 2.62 | 2.67 | 2.54–2.54 | 393,198 (389,985–393,597) |
+| C++ replay and inference | 4.17 | 4.79 | 4.92 | 4.17–4.21 | 242,011 (241,293–242,276) |
+
+The Python timing includes per-call NumPy and scikit-learn overhead.
+These measurements apply to this batch size, model and machine. Even the
+Python p99 was below 0.3 ms. The separate 250 ms deadline applies to
+reassembly. Increasing inference speed alone cannot restore a missing packet.
+
+For the complete command, macOS reported 11.03 s elapsed, 10.63 s user CPU,
+0.47 s system CPU (about one core on average) and 270.6 MiB maximum resident
+set size. These figures include loading the dataset, fitting and validation.
+They cannot isolate memory used by a deployed model.
+
+Release and sanitizer builds agreed on all held-out predictions and
+rejected empty, partial, nonfinite and oversized inputs. All eight CTest
+checks passed in both builds and all 24 Python tests passed.
+
+### Why batch-one latency differs
+
+The original 93.94× ratio compares two implementations on this workload.
+To isolate the scoring step, repeat the six-trial protocol above, replacing
+the replay arm with a second call to `python_trial`. In that arm, keep
+feature extraction, label selection and SciPy softmax unchanged. Bind the
+fitted arrays before timing and replace `model.decision_function(x)` with
+`((x - mean) / scale) @ weights_T + bias`, where `x` is one row of 24
+features and `weights_T` is the classifier's transposed coefficient matrix.
+
+| Full prediction path | p50 µs | Trial median range µs |
+| --- | ---: | ---: |
+| Python with scikit-learn pipeline | 237.375 | 236.458–237.833 |
+| Python with direct NumPy scoring | 42.792 | 42.708–42.958 |
+| C++ | 2.542 | 2.542–2.584 |
+
+All labels matched and probabilities agreed within the original tolerance.
+The substitution closed 82.9% of the median gap. It changes several costs
+together, including estimator dispatch, validation and array handling.
+Separately timing the stages on precomputed inputs gave medians of 29.79 µs
+for NumPy feature extraction, 183.54 µs for pipeline scoring, 3.83 µs for
+direct scoring and 8.04 µs for label selection and softmax. Independent
+medians need not sum to the full prediction time.
+
+For an offline throughput check, use the original pipeline with row-wise
+argmax and softmax, 44 batches of 32 and a final batch of 12. Six warmed
+passes over all 1,420 windows gave 50,958 windows/s at the median, versus
+4,129 at batch one. This excludes the time a live system would spend
+waiting to fill a batch.

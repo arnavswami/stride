@@ -13,7 +13,7 @@ Figure derived from Reyes-Ortiz et al. (2013), [CC BY 4.0](https://creativecommo
 
 Logistic regression reached 85.72% accuracy and 0.8516 macro-F1 in five participant folds.
 [C++20 inference](docs/engineering.md#m33--native-inference) matched all 7,352 scikit-learn predictions.
-[Offline replay](docs/engineering.md#m51--inference-under-packet-loss) uses the [UDP demo's](docs/engineering.md#m43--window-reassembly) reassembler to measure how packet loss affects predictions.
+[CPU benchmarks](docs/engineering.md#m52--cpu-benchmarks) compare Python, C++ and [offline replay](docs/engineering.md#m51--inference-under-packet-loss) through the [UDP reassembler](docs/engineering.md#m43--window-reassembly).
 
 ```sh
 python3.15 -m venv .venv
