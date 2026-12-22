@@ -241,7 +241,7 @@ int main(int argc, char** argv) try {
     const auto local = loopback(0);  // The OS assigns an available port to each process.
     check(::bind(socket.fd(), reinterpret_cast<const sockaddr*>(&local), sizeof(local)), "bind");
     if (assemble) {
-        const std::uint16_t deadline_ms = argc == 4 ? parse_port_or_timeout(argv[3]) : 250;
+        const auto deadline_ms = argc == 4 ? parse_port_or_timeout(argv[3]) : stride::replay_deadline_ms;
         return assemble_window(socket.fd(), parse_number(argv[2]), deadline_ms);
     }
     if (listen) {

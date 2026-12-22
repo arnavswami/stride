@@ -13,6 +13,12 @@ target_include_directories(stride_packets PUBLIC native)
 add_executable(udp_demo native/udp_demo.cpp)
 target_link_libraries(udp_demo PRIVATE stride_packets)
 
+add_library(stride_simulation native/simulation.cpp)
+target_link_libraries(stride_simulation PUBLIC stride_packets)
+
+add_executable(simulate_loss native/simulate_loss.cpp)
+target_link_libraries(simulate_loss PRIVATE stride_simulation)
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(features_test tests/features_test.cpp)
@@ -33,6 +39,13 @@ if(BUILD_TESTING)
     add_executable(reassembly_test tests/reassembly_test.cpp)
     target_link_libraries(reassembly_test PRIVATE stride_packets)
     add_test(NAME reassembly COMMAND reassembly_test)
+
+    add_executable(simulation_test tests/simulation_test.cpp)
+    target_link_libraries(simulation_test PRIVATE stride_simulation)
+    add_test(NAME simulation COMMAND simulation_test)
+    add_test(NAME invalid_loss COMMAND simulate_loss --loss nan)
+    add_test(NAME invalid_deadline COMMAND simulate_loss --deadline-ms 0)
+    set_tests_properties(invalid_loss invalid_deadline PROPERTIES WILL_FAIL TRUE)
 
     find_package(Python3 3.15 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)

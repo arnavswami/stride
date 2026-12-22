@@ -7,6 +7,8 @@
 
 namespace stride {
 
+inline constexpr std::uint16_t replay_deadline_ms = 250;
+
 // One caller-requested ID from one sender. Use a fresh object for the next request.
 class WindowAssembly {
 public:

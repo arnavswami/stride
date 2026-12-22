@@ -445,3 +445,61 @@ index closes the request, so its repeat is ignored. All 7,352 UCI training
 windows and the 7,132 eligible external pilot windows matched byte for byte
 in all 347,616 cases. This measures reconstruction correctness. It does
 not estimate network reliability or classification accuracy.
+
+## M4.4 · Packet loss simulation
+
+How often can the receiver reconstruct all 128 samples before its deadline?
+The [offline simulator](../native/simulation.cpp) passes four encoded packets
+per request through a simulated network and feeds timely arrivals to the M4.3
+reassembler. Each request uses the same synthetic window of distinct values.
+Every completed window must match the input. Virtual time lets us test a
+precise cutoff without opening sockets, sleeping or accessing participant data.
+
+For each packet, independently drop it with probability `p` and draw an
+integer delay uniformly from 0 through `D` ms. All four packets start at
+the request time. A surviving packet must arrive strictly before 250 ms.
+Of the `D + 1` possible delays, `min(250, D + 1)` qualify. Independence gives
+
+```text
+P(usable packet) = (1 - p) × min(250, D + 1) / (D + 1)
+P(complete window) = P(usable packet)^4
+Measured window coverage = complete windows / requested windows
+```
+
+From the repository root, after the M3.1 build setup, run
+
+```sh
+cmake --build build/release
+ctest --test-dir build/release --output-on-failure
+build/release/simulate_loss --loss 0.10 --max-delay-ms 0
+build/release/simulate_loss --loss 0.10 --max-delay-ms 249
+build/release/simulate_loss --loss 0.10 --max-delay-ms 299
+```
+
+Each row uses the defaults `--windows 10000 --trials 5 --seed 42` on the
+M3.1 Mac in Release. Each trial seeds separate `std::mt19937` streams for
+loss and delay with the base seed, zero-based trial index and stream ID
+(0 or 1). Both draws occur for every packet, even when dropped. This pairs
+losses across timing scenarios. C++ library implementations can differ in
+how they transform random numbers into samples.
+
+| Packet loss | D (ms) | Complete / 50,000 | Predicted | Measured | Trial range |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0% | 0 | 50,000 | 100% | 100% | 100–100% |
+| 10% | 0 | 32,732 | 65.610% | 65.464% | 64.88–66.26% |
+| 10% | 249 | 32,732 | 65.610% | 65.464% | 64.88–66.26% |
+| 10% | 299 | 15,784 | 31.641% | 31.568% | 31.31–31.94% |
+| 20% | 0 | 20,416 | 40.960% | 40.832% | 40.30–41.63% |
+| 100% | 0 | 0 | 0% | 0% | 0–0% |
+
+At 10% configured loss, the same 20,141 of 200,000 packets dropped in
+each run. With `D = 249`, 44,714 requests had timely packets arrive out of
+index order, including incomplete requests. Coverage held steady. Ties
+preserve index order. With `D = 299`, another 29,912 surviving packets
+missed the deadline. Each packet counts as dropped, late or on time.
+
+All seven CTest targets passed in Release and in Debug with both sanitizers.
+The [simulation tests](../tests/simulation_test.cpp) cover expiry, ties,
+reordering, repeatability and agreement with theory. These results describe
+independent simulated losses. Bursty losses, real network latency and
+classification performance require separate measurements.
