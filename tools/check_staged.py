@@ -22,7 +22,7 @@ def check():
 
     patterns = [
         rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----",
-        rb"(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-|AIza|AKIA|ASIA)[\w-]{16,}",
+        rb"(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-|AIza|AKIA|ASIA|rpa_)[\w-]{16,}",
         rb"(?i)\b[a-z][\w+.-]*://[^\s/:]+:[^\s/]+@",
         rb"""(?i)(?:api[_-]?key|token|secret|password|passwd|access_key_id)["']?\s*[:=]\s*["']?[^\s"'$]{6,}""",
         rb"(?i)bearer\s+[\w.-]{12,}",

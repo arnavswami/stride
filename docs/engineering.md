@@ -652,3 +652,167 @@ argmax and softmax, 44 batches of 32 and a final batch of 12. Six warmed
 passes over all 1,420 windows gave 50,958 windows/s at the median, versus
 4,129 at batch one. This excludes the time a live system would spend
 waiting to fill a batch.
+
+## M6.1 · RunPod, SSH and CUDA
+
+### Local checks
+
+Run [the device check](../tools/check_device.py) from the repository root.
+It computes the sum of squares of `[1, 2, 3]` and differentiates it. Both the
+loss and gradient must reside on the requested device before reading them
+back. This checks execution only. The training code still runs on CPU.
+
+```sh
+.venv/bin/python tools/check_device.py cpu
+PYTORCH_ENABLE_MPS_FALLBACK=0 .venv/bin/python tools/check_device.py mps
+ssh-keygen -E sha256 -lf ~/.ssh/id_ed25519_stride_runpod.pub
+```
+
+Apple M2, Python 3.15.3 and PyTorch 2.16.0 returned `14.0` and
+`[2.0, 4.0, 6.0]` on CPU and MPS. Requesting CUDA exited with an error as
+expected on this Mac.
+
+Match the public key to [Credentials → SSH Public Keys](https://docs.runpod.io/get-started/credentials).
+Compare the full SHA-256 fingerprint. Only add the `.pub` key if missing.
+No RunPod API key is needed for SSH. OpenSSH parsed the example below
+offline with `ssh -G` and selected only the dedicated identity. This checks
+client settings without authenticating to a server.
+
+### Review the quote before renting
+
+In the [Pod configuration](https://docs.runpod.io/get-started), compare
+one on-demand RTX 3090 or 4090 in Secure Cloud with the official RunPod
+PyTorch template. The first check only needs one NVIDIA GPU, SSH and the
+template's installed PyTorch. Disable Jupyter, expose only TCP port 22,
+require a public IP and use a volume disk if persistent storage is required.
+Skip network and global volumes.
+
+Review the running and stopped costs including storage. Agree on a budget
+and termination time before deploying or queuing a Pod. Check that
+[auto-pay](https://docs.runpod.io/accounts-billing/billing) is off.
+
+### Rehearse the automatic stop and SSH locally
+
+Run `.venv/bin/python -m tools.runpod_plan` to preview the RTX 4090 request.
+On the development Mac, `.venv/bin/python -I -B -S .local/stride_gpu.py` also
+checks the deadline and rejects queued requests before submission. Both
+previews run offline, set no timer and leave the console draft unchanged.
+The preview uses the selected image tag. Check the image and price again
+before any rental. The quoted GPU and temporary disk together cost about
+$0.90/hour, or $0.45 for 30 minutes at that rate.
+
+RunPod's [stop time](https://docs.runpod.io/pods/pod-lifecycle) applies to
+one run. Set it 28 minutes from submission in UTC, allowing two minutes
+for shutdown. RunPod typically stops within about 90 seconds of the deadline.
+This is a time target, with no guaranteed dollar ceiling. A disconnected Mac
+does not cancel the server-side deadline. A resumed Pod needs a new deadline.
+
+Keep the SSH profile below in the Git-ignored `.local/stride-runpod.conf`
+with mode `600`. The example destination cannot reach a Pod. Inspect the
+profile with `ssh -G -F .local/stride-runpod.conf stride-runpod` offline.
+
+```sshconfig
+Host stride-runpod
+    HostName stride-runpod.invalid
+    Port 2222
+    User root
+    IdentityFile ~/.ssh/id_ed25519_stride_runpod
+    IdentitiesOnly yes
+    IdentityAgent none
+    ForwardAgent no
+    PreferredAuthentications publickey
+    HostKeyAlgorithms ssh-ed25519
+    StrictHostKeyChecking ask
+```
+
+### One paid CUDA check, only after explicit approval
+
+The [session launcher](../tools/runpod_session.py) takes a local credential
+reader. On the development Mac, the Git-ignored `.local/stride_gpu.py` supplies
+it from Keychain. This entry point is specific to that Mac. Use a key limited
+to `pods:read` and `pods:write`. Keep it off the Pod and out of Git.
+
+1. Recheck availability and the $0.90/hour total in the console. Leave
+   **Deploy Pod** untouched. Run
+   `.venv/bin/python -I -B -S .local/stride_gpu.py --deploy` in a terminal.
+   Enter cancels. Typing `RENT 4090` authorizes one paid request.
+2. The launcher checks for matching Pods and pending orders, then sends
+   [one create request](https://docs.runpod.io/api-reference-v2/pods/create-a-pod)
+   with a fresh UTC deadline. RunPod's 24-hour idempotency key guards
+   against duplicate submissions of this trial. There is no automatic retry.
+3. Require `VERIFIED: stopAt`. A separate [GET](https://docs.runpod.io/api-reference-v2/pods/get-a-pod)
+   checks the exact deadline, GPU, image, ports, storage and compute rate
+   (at most $0.89/hour, checked **after** creation). If verification fails,
+   the launcher requests a stop for the newly returned ID and checks its state.
+   If the result is uncertain or the terminal disconnects, open **Pods**
+   immediately, stop the new `stride-gpu` if active and confirm it stopped.
+   Never resubmit to check status.
+
+### Investigate a rejected request without a rental
+
+The first create returned HTTP 400 before a Pod ID was received. The
+original response detail was discarded. A subsequent read found no matching
+Pod or pending order. Reconstructing the request offline confirmed a 1,680 s
+interval, no queue and the expected HTTP headers. The [image tag](https://hub.docker.com/v2/namespaces/runpod/repositories/pytorch/tags/3.1.1-cu1320-torch280-ubuntu2404)
+was listed for Linux amd64. These checks cannot establish host availability
+at submission time. The rejection cause remains unknown.
+
+On 2026-12-23, one manually confirmed retry returned `RUNNING` for a Secure
+Cloud RTX 4090 at $0.89/hour plus temporary disk. The follow-up read verified
+`stopAt` exactly 1,680 seconds after submission. A separately approved
+`PATCH` extended that same running Pod's deadline by 30 minutes. A second
+read verified the updated deadline 58 minutes from submission. The launcher
+still defaults to 28 minutes. After a manual stop, the API reported `EXITED`,
+no mounted volumes and no pending Pod orders. The billing console showed
+zero current spend. This run verified scheduling and manual shutdown. It
+ended too early to test whether the deadline itself would stop the Pod.
+
+To check without submitting another rental on the development Mac, run
+`.venv/bin/python -I -B -S .local/stride_gpu.py --status`. It only reads
+[queued requests](https://docs.runpod.io/api-reference-v2/pods/list-queued-pods)
+and [Pods](https://docs.runpod.io/api-reference-v2/pods/list-pods). The result
+describes current inventory for `stride-gpu`, independent of billing history.
+
+Run `.venv/bin/python -B -m unittest discover -s tests -p 'test_runpod*.py'`
+to test the launcher with mock responses. The [create API](https://docs.runpod.io/api-reference-v2/pods/create-a-pod)
+can return 400 for a request rule or a placement failure. If the cause is
+unclear, give [RunPod support](https://contact.runpod.io/hc/en-us/requests/new)
+the UTC submission time, method, endpoint and HTTP status privately. The
+launcher prints those details and recognized error categories without
+printing response bodies. Keep keys, headers and account details out of logs.
+For capacity issues, recheck the GPU and CUDA requirement together. For a
+rule violation, correct the identified field and rerun the offline checks.
+Neither case authorizes a retry.
+
+### Verify the host and CUDA
+
+On 2026-12-23 the Pod web terminal reported one GeForce RTX 4090 with
+24,564 MiB, driver 595.112.13 and CUDA driver support through 13.2.
+PyTorch `2.8.0+cu129` reported CUDA available and identified the same GPU.
+The SSH host fingerprint matched the one obtained through the web terminal.
+Stride's device check returned `PASS cuda:0` with loss `14.0` and gradient
+`[2.0, 4.0, 6.0]`, matching the CPU and MPS results exactly. This verifies
+forward and backward execution on the GPU. Model training and throughput
+measurements are separate experiments.
+
+1. In the authenticated [web terminal](https://docs.runpod.io/pods/connect-to-a-pod),
+   run `ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub`.
+   This fingerprint identifies the server. The Mac key identifies the client.
+2. Replace `HostName` and `Port` in the local profile with the public IP and
+   external port from **Connect → [SSH over exposed TCP](https://docs.runpod.io/pods/configuration/use-ssh)**.
+   Accept the first SSH prompt only on an exact match to the server fingerprint.
+   Stop on a missing or changed key. Check the driver, then stream only the
+   device check to the Pod.
+
+```sh
+ssh -F .local/stride-runpod.conf stride-runpod nvidia-smi
+ssh -F .local/stride-runpod.conf -o StrictHostKeyChecking=yes stride-runpod 'python - cuda' < tools/check_device.py
+```
+
+Record the GPU, driver, Python, PyTorch and CUDA build versions and require
+`PASS cuda:0` with the same values as CPU. Copy any outputs back before
+stopping, since the temporary disk is erased on stop. Stop early once done.
+Verify `EXITED`, check the attached volumes and confirm the billing console's
+current spend rate. The [API compute rate](https://docs.runpod.io/api-reference-v2/pods/get-a-pod)
+remains visible after stopping. With only a [temporary container disk](https://docs.runpod.io/pods/pricing),
+termination is optional. A retained volume disk still incurs charges.

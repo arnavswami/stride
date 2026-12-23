@@ -27,3 +27,7 @@ python3.15 -m venv .venv
 .venv/bin/python -m tools.mlp
 .venv/bin/python -m unittest discover -s tests
 ```
+
+The optional [PyTorch device check](docs/engineering.md#verify-the-host-and-cuda)
+produced identical loss and gradients on Apple M2 CPU, MPS and RTX 4090 CUDA
+for a three-element input.
