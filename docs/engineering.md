@@ -19,6 +19,11 @@ accepts a complete window and a loaded model, then returns six scores, six
 probabilities and a UCI activity ID. This function has no Python, file or
 network dependency. The current evaluation uses recorded windows.
 
+The [M6.2 PyTorch experiments](#m62--local-neural-models) use the same windows,
+labels and participant splits. The MLP consumes the 24 statistics. The CNN
+branches off after sensor loading to keep the samples in time order. Both
+models run separately from the native classifier and UDP receiver.
+
 ## M1 · Data and split
 
 [UCI HAR](https://doi.org/10.24432/C54S4K) has 7,352 training windows from
@@ -660,7 +665,7 @@ waiting to fill a batch.
 Run [the device check](../tools/check_device.py) from the repository root.
 It computes the sum of squares of `[1, 2, 3]` and differentiates it. Both the
 loss and gradient must reside on the requested device before reading them
-back. This checks execution only. The training code still runs on CPU.
+back. This checks execution only. At M6.1 the training code ran on CPU.
 
 ```sh
 .venv/bin/python tools/check_device.py cpu
@@ -816,3 +821,99 @@ Verify `EXITED`, check the attached volumes and confirm the billing console's
 current spend rate. The [API compute rate](https://docs.runpod.io/api-reference-v2/pods/get-a-pod)
 remains visible after stopping. With only a [temporary container disk](https://docs.runpod.io/pods/pricing),
 termination is optional. A retained volume disk still incurs charges.
+
+## M6.2 · Local neural models
+
+Does a model that sees the order of the sensor readings improve activity
+recognition for unseen participants? Compare the original [MLP](../tools/mlp.py)
+and a [temporal CNN](../tools/cnn.py) using a [shared training loop](../tools/neural.py).
+The C++ inference and packet replay paths still use logistic regression.
+
+### Reproduce on the development Mac
+
+```sh
+.venv/bin/python -m tools.mlp --device cpu
+.venv/bin/python -m tools.cnn --device cpu
+PYTORCH_ENABLE_MPS_FALLBACK=0 .venv/bin/python -m tools.mlp --device mps
+PYTORCH_ENABLE_MPS_FALLBACK=0 .venv/bin/python -m tools.cnn --device mps
+```
+
+Apple M2, Python 3.15.3, PyTorch 2.16.0, float32 and the
+[pinned dependencies](../requirements.txt). The commands use only the
+checksum-verified UCI HAR training split and the five [M2.3 participant
+folds](#m23--participant-grouped-validation). Each fit starts from seed 42,
+uses Adam at 0.001 for 30 epochs and scores the final epoch. Models stay in
+memory. The official test split remains reserved. Use `--epochs 1` for a
+short check. A requested unavailable device fails before data loading.
+Full CUDA training remains untested.
+
+### What to review
+
+1. **Scaling.** Fit one mean and scale per MLP feature or per CNN channel
+   on training rows only. In fold 1 the CNN scaler sees 5,932 × 128 samples
+   per channel. Using one scale per channel retains differences in gravity
+   between windows. Validation reuses those fitted statistics.
+2. **Batching.** Initialize each model on CPU, move it to the target device,
+   then construct Adam. Shuffle indices on CPU once per epoch and transfer
+   the permutation. Fold 1 has 92 full batches of 64 and one of 44. Weight
+   the mean loss of each batch by its size and read the sum back once per
+   epoch. Different model sizes consume different random draws at initialization.
+3. **Classification.** Cross-entropy takes six raw scores and labels 0–5.
+   At evaluation, apply softmax, move probabilities back to CPU and map
+   predictions to UCI IDs 1–6. Reject non-finite probabilities before taking
+   the maximum. Otherwise an all-NaN row could count as a walking prediction.
+   Each window receives one held-out prediction.
+
+The MLP uses 998 parameters and a 32-unit ReLU layer. The CNN uses 13,782
+parameters. All three convolutions use a width of five, stride one and two
+padding samples per side. Each ReLU keeps positive responses and zeros the
+rest. Max pooling keeps the larger response from each adjacent pair.
+
+| CNN stage | Shape for a batch of 64 |
+| --- | --- |
+| UCI windows → transpose to channels first | 64 × 128 × 6 → 64 × 6 × 128 |
+| Convolution, ReLU, max pool | 64 × 16 × 64 |
+| Convolution, ReLU, max pool | 64 × 32 × 32 |
+| Convolution and ReLU | 64 × 64 × 32 |
+| Average over time → linear classifier | 64 × 64 → 64 × 6 |
+
+One interior response in the last convolution sees 32 input samples
+(0.64 seconds at 50 Hz). Averaging summarizes the responses across the
+2.56-second window. Transposing the time and channel axes preserves each
+sensor's timeline. Reshaping directly to channels first would scramble it.
+
+### Validation results
+
+| Model and device | Correct / requests | Accuracy on predictions | Coverage | Correct / request | Macro-F1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Logistic regression, CPU (M2.3) | 6,302 / 7,352 | 85.72% | 100% | 85.72% | 0.8516 |
+| MLP, CPU | 6,289 / 7,352 | 85.54% | 100% | 85.54% | 0.8492 |
+| MLP, MPS | 6,289 / 7,352 | 85.54% | 100% | 85.54% | 0.8492 |
+| CNN, CPU | 6,489 / 7,352 | 88.26% | 100% | 88.26% | 0.8845 |
+| CNN, MPS | 6,488 / 7,352 | 88.25% | 100% | 88.25% | 0.8846 |
+
+| Fold | CPU MLP accuracy | CPU CNN accuracy | MPS CNN accuracy |
+| --- | ---: | ---: | ---: |
+| 1 | 81.27% | 87.54% | 87.46% |
+| 2 | 77.89% | 76.76% | 77.04% |
+| 3 | 94.71% | 91.88% | 92.10% |
+| 4 | 90.07% | 92.98% | 92.70% |
+| 5 | 84.09% | 91.57% | 91.39% |
+
+The refactored CPU MLP reproduced all six probabilities for every held-out
+window from the previous CPU implementation (maximum absolute difference 0).
+The CPU CNN classified 200 more windows correctly than the MLP (+2.72 percentage
+points overall) but lost accuracy on folds 2 and 3. Counting errors in both
+directions gives the following breakdown.
+
+| Activity pair | CPU MLP | CPU CNN | Change in errors |
+| --- | ---: | ---: | ---: |
+| Walking and upstairs | 171 + 215 = 386 | 56 + 31 = 87 | −299 |
+| Sitting and standing | 158 + 197 = 355 | 261 + 272 = 533 | +178 |
+
+The first count in each cell is the number of times the model predicted
+the second activity for the first. The second count is the reverse.
+On fold 2 alone the CNN confused sitting and standing 237 times.
+Inspect posture errors before changing the native inference path. This single-seed
+comparison changes both representation and model capacity. It cannot
+isolate the effect of sample order or establish a hardware speedup.
